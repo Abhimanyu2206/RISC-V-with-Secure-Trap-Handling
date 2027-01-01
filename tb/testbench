@@ -1,0 +1,60 @@
+`timescale 1ns/1ps
+
+module pipeline_tb;
+
+reg clk;
+reg reset;
+reg mode_update_en;
+reg trap_request;
+reg [1:0] trap_type;
+
+pipeline_cpu DUT(
+    .clk(clk),
+    .reset(reset),
+    .mode_update_en(mode_update_en),
+    .trap_request(trap_request),
+    .trap_type(trap_type)
+);
+
+always #5 clk = ~clk;
+
+initial begin
+    clk = 0;
+    reset = 1;
+    trap_request = 0;
+    trap_type = 0;
+    mode_update_en = 0;
+
+    #20 reset = 0;
+end
+
+integer cycle = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cycle = cycle + 1;
+
+        // Trigger trap
+        if (cycle == 6) begin
+            trap_request <= 1;
+            trap_type <= 2'b01;
+        end
+        else if (cycle == 7) begin
+            trap_request <= 0;
+        end
+
+        $display("\nCycle=%0d", cycle);
+        $display("PC_IF = %h", DUT.pc_IF);
+        $display("Instr_IF = %h", DUT.instr_IF);
+        $display("Instr_ID = %h", DUT.instr_ID);
+        $display("ALU = %h", DUT.alu_result);
+        $display("WB_data = %h", DUT.WB_data);
+        $display("Trap_taken = %b", DUT.trap_taken);
+        $display("Handler = %h", DUT.handler_addr);
+    end
+
+    if (cycle == 25)
+        $stop;
+end
+
+endmodule
