@@ -1,0 +1,69 @@
+module IF_stage(
+    input clk,
+    input reset,
+    input trap_taken,
+    input [31:0] trap_pc,
+    input [31:0] return_pc,
+    input trap_active,
+    input [2:0] trap_counter,
+    output reg [31:0] pc,
+    output [31:0] instruction
+);
+
+reg [31:0] imem [0:255];
+
+integer i;
+
+initial begin
+    // Default NOP
+    for (i = 0; i < 256; i = i + 1)
+        imem[i] = 32'h00000013;
+
+    // ================= MAIN PROGRAM =================
+    imem[0]  = 32'h00A00093; // addi x1,x0,10
+    imem[1]  = 32'h00500113; // addi x2,x0,5
+    imem[2]  = 32'h00300193; // addi x3,x0,3
+    imem[3]  = 32'h00208233; // add
+    imem[4]  = 32'h402082B3; // sub
+    imem[5]  = 32'h0020F333; // and
+    imem[6]  = 32'h0020E3B3; // or
+    imem[7]  = 32'h0020C433; // xor
+    imem[8]  = 32'h003094B3;
+    imem[9]  = 32'h0030D533;
+    imem[10] = 32'h001125B3;
+
+    imem[11] = 32'h0020C433;
+    imem[12] = 32'h003094B3;
+    imem[13] = 32'h0030D533;
+    imem[14] = 32'h001125B3;
+    imem[15] = 32'h00208233;
+    imem[16] = 32'h402082B3;
+
+    // ================= TRAP HANDLER =================
+    imem[32] = 32'h00100293; // 0x80
+    imem[33] = 32'h00200313; // 0x84
+end
+
+assign instruction = imem[pc[9:2]];
+
+// ================= PC CONTROL =================
+always @(posedge clk) begin
+    if (reset)
+        pc <= 0;
+        
+    else if (trap_active && trap_counter == 1)
+        pc <= return_pc;
+
+    // Jump to handler
+    else if (trap_taken)
+        pc <= trap_pc;
+
+    else if (pc >= 32'h00000044)
+        pc <= 0;
+
+    // Normal execution
+    else
+        pc <= pc + 4;
+end
+
+endmodule
