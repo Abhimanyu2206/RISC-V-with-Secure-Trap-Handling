@@ -1,0 +1,208 @@
+module pipeline_cpu(
+    input clk,
+    input reset,
+    input mode_update_en,
+    input trap_request,
+    input [1:0] trap_type,
+    output reg alive_signal,
+    output [31:0] cpu_output
+);
+
+// ================= IF =================
+wire [31:0] instr_IF, pc_IF;
+
+// ================= TRAP =================
+wire trap_allowed;
+wire [7:0] handler_addr;
+
+top_module TRAP(
+    .clk(clk),
+    .reset(reset),
+    .mode_update_en(mode_update_en),
+    .trap_request(trap_request),
+    .trap_type(trap_type),
+    .pc_in(pc_IF[7:0]),
+    .top_current_mode(),
+    .top_trap_detected(),
+    .top_trap_allowed(trap_allowed),
+    .top_handler_addr(handler_addr),
+    .top_saved_pc(),
+    .top_saved_mode()
+);
+
+// ================= EDGE DETECT =================
+reg trap_allowed_d;
+
+always @(posedge clk) begin
+    if (reset)
+        trap_allowed_d <= 0;
+    else
+        trap_allowed_d <= trap_allowed;
+end
+
+wire trap_taken = trap_allowed & ~trap_allowed_d;
+
+// ================= RETURN PC =================
+reg [31:0] return_pc_reg;
+
+always @(posedge clk) begin
+    if (reset)
+        return_pc_reg <= 0;
+    else if (trap_taken)
+        return_pc_reg <= pc_IF;
+end
+
+// ================= FSM =================
+reg [1:0] trap_state;
+reg [2:0] trap_counter;
+
+always @(posedge clk) begin
+    if (reset) begin
+        trap_state <= 0;
+        trap_counter <= 0;
+    end else begin
+        case (trap_state)
+            0: if (trap_taken) trap_state <= 1;
+            1: begin trap_state <= 2; trap_counter <= 0; end
+            2: begin
+                trap_counter <= trap_counter + 1;
+                if (trap_counter == 0)
+                    trap_state <= 3;
+            end
+            3: trap_state <= 0;
+        endcase
+    end
+end
+
+wire trap_active = (trap_state != 0);
+
+// ================= IF =================
+wire [31:0] trap_pc = {24'b0, handler_addr};
+
+IF_stage IF(
+    .clk(clk),
+    .reset(reset),
+    .trap_taken(trap_taken),
+    .trap_pc(trap_pc),
+    .return_pc(return_pc_reg),
+    .trap_active(trap_active),
+    .trap_counter(trap_counter),
+    .pc(pc_IF),
+    .instruction(instr_IF)
+);
+
+// ================= IF/ID =================
+reg [31:0] instr_ID, pc_ID;
+
+always @(posedge clk) begin
+    if (reset || trap_taken) begin
+        instr_ID <= 32'h00000013;
+        pc_ID <= 0;
+    end else begin
+        instr_ID <= instr_IF;
+        pc_ID <= pc_IF;
+    end
+end
+
+// ================= ID =================
+wire [31:0] reg1_ID, reg2_ID, imm_ID;
+wire [4:0] rs1_ID, rs2_ID, rd_ID;
+wire [6:0] opcode_ID;
+wire [2:0] funct3_ID;
+wire [6:0] funct7_ID;
+wire RegWrite_ID, ALUSrc_ID;
+
+wire [31:0] WB_data;
+wire [4:0] WB_rd;
+wire WB_we;
+
+ID_stage ID(
+    .clk(clk),
+    .instruction(instr_ID),
+    .wb_we(WB_we),
+    .wb_rd(WB_rd),
+    .wb_data(WB_data),
+    .reg1(reg1_ID),
+    .reg2(reg2_ID),
+    .imm(imm_ID),
+    .rs1(rs1_ID),
+    .rs2(rs2_ID),
+    .rd(rd_ID),
+    .opcode(opcode_ID),
+    .funct3(funct3_ID),
+    .funct7(funct7_ID),
+    .RegWrite(RegWrite_ID),
+    .ALUSrc(ALUSrc_ID)
+);
+
+// ================= ID/EX =================
+reg [31:0] A_EX, B_EX, imm_EX;
+reg [4:0] rd_EX;
+reg [6:0] opcode_EX;
+reg [2:0] funct3_EX;
+reg [6:0] funct7_EX;
+reg RegWrite_EX, ALUSrc_EX;
+
+always @(posedge clk) begin
+    if (reset || trap_taken) begin
+        A_EX <= 0; B_EX <= 0; imm_EX <= 0;
+        rd_EX <= 0; opcode_EX <= 0;
+        funct3_EX <= 0; funct7_EX <= 0;
+        RegWrite_EX <= 0; ALUSrc_EX <= 0;
+    end else begin
+        A_EX <= reg1_ID;
+        B_EX <= reg2_ID;
+        imm_EX <= imm_ID;
+        rd_EX <= rd_ID;
+        opcode_EX <= opcode_ID;
+        funct3_EX <= funct3_ID;
+        funct7_EX <= funct7_ID;
+        RegWrite_EX <= RegWrite_ID;
+        ALUSrc_EX <= ALUSrc_ID;
+    end
+end
+
+// ================= EX =================
+wire [31:0] alu_result;
+
+EX_stage EX(
+    .A(A_EX),
+    .B(ALUSrc_EX ? imm_EX : B_EX),
+    .opcode(opcode_EX),
+    .funct3(funct3_EX),
+    .funct7(funct7_EX),
+    .result(alu_result)
+);
+
+// ================= EX REG =================
+reg [31:0] alu_result_EX_reg;
+reg [4:0] rd_EX_reg;
+reg RegWrite_EX_reg;
+
+always @(posedge clk) begin
+    if (reset || trap_taken) begin
+        alu_result_EX_reg <= 0;
+        rd_EX_reg <= 0;
+        RegWrite_EX_reg <= 0;
+    end else begin
+        alu_result_EX_reg <= alu_result;
+        rd_EX_reg <= rd_EX;
+        RegWrite_EX_reg <= RegWrite_EX;
+    end
+end
+
+// ================= WB =================
+assign WB_data = alu_result_EX_reg;
+assign WB_rd   = rd_EX_reg;
+assign WB_we   = RegWrite_EX_reg & (~trap_active);
+
+always @(posedge clk) begin
+    if (reset)
+        alive_signal <= 0;
+    else
+        alive_signal <= ~alive_signal;
+end
+
+assign cpu_output = alu_result_EX_reg;
+
+endmodule
