@@ -1,0 +1,165 @@
+module top_module (
+    input  wire        clk,
+    input  wire        reset,
+    input  wire        mode_update_en,
+    input  wire        trap_request,
+    input  wire [1:0]  trap_type,
+    input  wire [7:0]  pc_in,
+
+    // DEBUG / OBSERVABLE OUTPUTS
+    output wire [1:0]  top_current_mode,
+    output wire        top_trap_detected,
+    output wire        top_trap_allowed,
+    output wire [7:0]  top_handler_addr,
+    output wire [7:0]  top_saved_pc,
+    output wire [1:0]  top_saved_mode
+);
+
+    // Internal signals
+    wire [1:0] current_mode;
+    wire       trap_detected;
+    wire       trap_allowed;
+    wire [7:0] handler_addr;
+    wire [7:0] saved_pc;
+    wire [1:0] saved_mode;
+
+    // ================= PRIVILEGE REGISTER =================
+    privilege_reg PRIV (
+        .clk(clk),
+        .reset(reset),
+        .mode_update_en(mode_update_en),
+        .current_mode(current_mode)
+    );
+
+    // ================= TRAP DETECTION =================
+    trap_detection_unit TDU (
+        .clk(clk),
+        .reset(reset),
+        .trap_request(trap_request),
+        .trap_detected(trap_detected)
+    );
+
+    // ================= PRIVILEGE CHECK =================
+    privilege_check PCHECK (
+        .current_mode(current_mode),
+        .trap_detected(trap_detected),
+        .trap_allowed(trap_allowed)
+    );
+
+    // ================= TRAP VECTOR =================
+    trap_vector_selector TVEC (
+        .trap_type(trap_type),
+        .handler_addr(handler_addr)
+    );
+
+    // ================= STATE SAVE =================
+    secure_state_save STATE (
+        .clk(clk),
+        .reset(reset),
+        .trap_allowed(trap_allowed),
+        .pc_in(pc_in),
+        .mode_in(current_mode),
+        .saved_pc(saved_pc),
+        .saved_mode(saved_mode)
+    );
+
+    // ================= OUTPUT CONNECTIONS =================
+    assign top_current_mode  = current_mode;
+    assign top_trap_detected = trap_detected;
+    assign top_trap_allowed  = trap_allowed;
+    assign top_handler_addr  = handler_addr;
+    assign top_saved_pc      = saved_pc;
+    assign top_saved_mode    = saved_mode;
+
+endmodule
+
+
+module privilege_reg (
+    input  wire       clk,
+    input  wire       reset,
+    input  wire       mode_update_en,
+    output reg [1:0]  current_mode
+);
+
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            current_mode <= 2'b00;   // USER
+        else if (mode_update_en)
+            current_mode <= current_mode + 1'b1;
+    end
+
+endmodule
+
+
+
+module trap_detection_unit (
+    input  wire clk,
+    input  wire reset,
+    input  wire trap_request,
+    output reg  trap_detected
+);
+
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            trap_detected <= 1'b0;
+        else
+            trap_detected <= trap_request;
+    end
+
+endmodule
+
+
+
+module privilege_check (
+    input  wire [1:0] current_mode,
+    input  wire       trap_detected,
+    output wire       trap_allowed
+);
+
+    // Block traps only if already in highest privilege
+    assign trap_allowed = trap_detected && (current_mode != 2'b11);
+
+endmodule
+
+
+
+module trap_vector_selector (
+    input  wire [1:0] trap_type,
+    output reg  [7:0] handler_addr
+);
+
+    always @(*) begin
+        case (trap_type)
+            2'b00: handler_addr = 8'h40;  
+            2'b01: handler_addr = 8'h80;  
+            2'b10: handler_addr = 8'hC0;  
+            default: handler_addr = 8'hFF;
+        endcase
+    end
+
+endmodule
+
+
+
+module secure_state_save (
+    input  wire       clk,
+    input  wire       reset,
+    input  wire       trap_allowed,
+    input  wire [7:0] pc_in,
+    input  wire [1:0] mode_in,
+    output reg  [7:0] saved_pc,
+    output reg  [1:0] saved_mode
+);
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            saved_pc   <= 8'h00;
+            saved_mode <= 2'b00;
+        end
+        else if (trap_allowed) begin
+            saved_pc   <= pc_in;
+            saved_mode <= mode_in;
+        end
+    end
+
+endmodule
